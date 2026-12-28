@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
-  "log": "首个版本：完成脚本 + Worker 骨架，待实现 resolveUrl",
+  "version": "1.1.0",
+  "log": "接入酷我取链(antiserver)：实测返回可播放直链，支持128k/320k/flac/flac24bit。其余平台因上游需会员/签名暂未硬编码，SOURCES 同步收敛为仅酷我。",
   "updateUrl": "https://github.com/jiutv/my-lx"
 }

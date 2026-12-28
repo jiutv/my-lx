@@ -11,6 +11,8 @@
 const ALLOWED_SOURCES = new Set(['kw', 'wy', 'kg', 'tx', 'mg'])
 const ALLOWED_QUALITY = new Set(['128k', '320k', 'flac', 'flac24bit'])
 
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
   headers: {
@@ -51,20 +53,70 @@ export default {
 }
 
 /**
- * 解析歌曲直链 —— 这里是你要自己实现的部分
+ * 解析歌曲直链
+ *
+ * 已实测可用：酷我(kw) —— antiserver 接口，无需鉴权，返回真实可播放直链。
+ * 其余平台(wy/kg/tx/mg)：上游对普通歌曲返回会员限制 / 需签名，未硬编码未验证端点，
+ * 统一返回清晰提示，方便后续按抓包真实契约再接入。
  *
  * @param {{ source: string, id: string, quality: string, env: Record<string, string> }} params
  * @returns {Promise<string>} 可直接播放的 http(s) 直链
  */
 async function resolveUrl({ source, id, quality, env }) {
-  // 冒烟测试：在 wrangler.toml 里配置 DEMO_URL 后，整条链路会直接返回这个地址
+  // 冒烟测试：在 wrangler.toml 里配置 DEMO_URL 后，整条链路直接返回这个地址
   if (env?.DEMO_URL) return env.DEMO_URL
 
-  // TODO: 按平台实现解析，例如：
-  //   if (source === 'kw') return resolveKw(id, quality, env)
-  //   if (source === 'kg') return resolveKg(id, quality, env)
-  //   ...
-  // 提示：Worker 里可直接用全局 fetch() 请求上游接口，拿到直链后 return 即可
+  if (source === 'kw') return resolveKw(id, quality)
 
-  throw httpError(501, `resolveUrl 尚未实现：source=${source} id=${id} quality=${quality}`)
+  // 其余源未接入，给出可读提示（msg 会展示给用户）
+  throw httpError(501, `${source} 源暂未接入取链（上游需会员/签名），当前仅酷我可用`)
+}
+
+/**
+ * 酷我取链：antiserver.convert_url3
+ * 实测：无需 cookie/csrf，返回 { code:200, url }，url 为可直接下载的直链
+ */
+async function resolveKw(id, quality) {
+  // 音质 → 酷我 br 参数
+  const BR = {
+    '128k': '128kmp3',
+    '320k': '320kmp3',
+    'flac': 'flac',
+    'flac24bit': 'flac24bit',
+  }
+  const br = BR[quality] || '128kmp3'
+  // rid 形如 MUSIC_<mid>，也兼容调用方直接传纯数字
+  const rid = String(id).startsWith('MUSIC_') ? id : `MUSIC_${id}`
+
+  const api = `https://antiserver.kuwo.cn/anti.s?type=convert_url3&br=${br}&rid=${encodeURIComponent(rid)}&format=mp3&response=url`
+
+  let resp
+  try {
+    resp = await fetch(api, {
+      headers: { 'User-Agent': UA, Referer: 'https://www.kuwo.cn/' },
+      redirect: 'follow',
+    })
+  } catch (e) {
+    throw httpError(502, '酷我接口请求失败: ' + e?.message)
+  }
+
+  if (!resp.ok) throw httpError(resp.status || 502, `酷我接口 HTTP ${resp.status}`)
+
+  const text = await resp.text()
+  let data
+  try { data = JSON.parse(text) } catch (e) { data = null }
+
+  // 两种返回形态：JSON { code, url } 或纯文本 URL
+  let playUrl = data?.url
+  if (!playUrl) {
+    const t = text.trim()
+    if (t.startsWith('http://') || t.startsWith('https://')) playUrl = t
+  }
+
+  if (!playUrl) {
+    const msg = data?.msg || '该歌曲在酷我无可用音源（可能为会员专享）'
+    throw httpError(404, msg)
+  }
+
+  return playUrl
 }
