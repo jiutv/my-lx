@@ -1,5 +1,5 @@
 {
-  "version": "1.7.0",
-  "log": "酷我多后端兜底：antiserver → 手机版nmobi(kwplayerhd) → 官方jiakong。新歌被antiserver锁成提示音时自动切手机版拿真链接；试听片段(bitrate$1)自动跳过。解决新歌播成'仅在手机版可播'提示音的问题。",
+  "version": "1.7.1",
+  "log": "酷我提示音修复：手机版 nmobi 置为首选(被锁新歌能拿完整真歌)，并识别官方接口返回的\"下载最新手机端\"提示音(588957081.mp3 / bitrate$1)与时长过短的试听片段，自动切换后端；无损档新增 haitangw 真 FLAC 兜底。",
   "updateUrl": "https://github.com/jiutv/my-lx"
 }

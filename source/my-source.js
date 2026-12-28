@@ -1,7 +1,7 @@
 /**
  * @name 我的音乐源
- * @description 单文件版：直接取链，无需 Worker 部署；酷我多后端兜底(antiserver→手机版→jiakong)，新歌不再播提示音
- * @version 1.7.0
+ * @description 单文件版：直接取链，无需 Worker 部署；酷我手机版优先+提示音识别，新歌不再播"下载手机端"提示音
+ * @version 1.7.1
  * @author jiutv
  * @homepage https://github.com/jiutv/my-lx
  */
@@ -49,8 +49,8 @@ const getSongId = (source, musicInfo) => {
 }
 
 // lx.request 的 Promise 封装，兼容 (err, resp, body) 与 (err, resp) 两种回调形态
-const httpGet = (url, headers) => new Promise((resolve, reject) => {
-  request(url, { method: 'GET', headers }, (err, resp, body) => {
+const httpGet = (url, headers, timeout = 10000) => new Promise((resolve, reject) => {
+  request(url, { method: 'GET', headers, timeout }, (err, resp, body) => {
     if (err) return reject(err)
     const status = resp?.statusCode ?? resp?.status
     let data = body ?? resp?.body
@@ -66,10 +66,33 @@ const httpGet = (url, headers) => new Promise((resolve, reject) => {
 const toHttps = (u) => String(u || '').replace(/^http:\/\//, 'https://')
 
 // ======================= 酷我 kw =======================
-// 试听片段识别：URL 含 bitrate$1（1=试听片段）时丢弃
-const isKwTrialUrl = (url) => /bitrate\$1[^0-9]/.test(String(url)) || /bitrate\$1$/.test(String(url))
+// 试听片段/提示音识别：
+// - URL 含 bitrate$1 是酷我试听片段
+// - 588957081.mp3 是酷我"请下载最新手机端播放"提示音文件（新歌被锁时官方接口返回它）
+const isKwTrialUrl = (url) => {
+  const u = String(url || '')
+  return /bitrate\$1[^0-9]/.test(u) || /bitrate\$1$/.test(u) || /\/588957081\.mp3(\?|$)/.test(u)
+}
 
-// 后端1：antiserver（免登录免费通道，但新歌常返回"手机版可播"提示音）
+// 返回时长明显短于歌曲真实时长（提示音/试听片段）
+const isKwTooShort = (duration, musicInfo) => {
+  const expect = Number(musicInfo?.interval ?? musicInfo?.duration)
+  const got = Number(duration)
+  if (!Number.isFinite(expect) || expect <= 60) return false
+  return Number.isFinite(got) && got > 0 && got < expect * 0.5
+}
+
+// 后端1：手机版 nmobi（kwplayerhd）—— 官方/网页接口对新歌返回提示音时，手机版能拿完整真歌
+async function kwMobile(rid, br, musicInfo) {
+  const api = `https://nmobi.kuwo.cn/mobi.s?f=web&user=0&source=kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk&type=convert_url_with_sign&rid=${encodeURIComponent(rid)}&br=${br}`
+  const d = await httpGet(api, { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' })
+  const playUrl = d?.data?.url || d?.data?.surl
+  if (!playUrl) throw new Error('手机版无数据')
+  if (isKwTooShort(d?.data?.duration, musicInfo)) throw new Error('手机版仅返回试听/提示音')
+  return String(playUrl).replace(/\\u0026/g, '&')
+}
+
+// 后端2：antiserver（免登录免费通道）
 async function kwAntiserver(rid, br) {
   const api = `https://antiserver.kuwo.cn/anti.s?type=convert_url3&br=${br}&rid=${encodeURIComponent('MUSIC_' + rid)}&format=mp3&response=url`
   const data = await httpGet(api, { 'User-Agent': UA, Referer: 'https://www.kuwo.cn/' })
@@ -82,15 +105,6 @@ async function kwAntiserver(rid, br) {
   return playUrl
 }
 
-// 后端2：手机版 nmobi（kwplayerhd）——新歌真链接来源，提示音里说的"手机版可播"就是它
-async function kwMobile(rid, br) {
-  const api = `https://nmobi.kuwo.cn/mobi.s?f=web&user=0&source=kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk&type=convert_url_with_sign&rid=${encodeURIComponent(rid)}&br=${br}`
-  const d = await httpGet(api, { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' })
-  const playUrl = d?.data?.url || d?.data?.surl
-  if (!playUrl) throw new Error('手机版无数据')
-  return String(playUrl).replace(/\\u0026/g, '&')
-}
-
 // 后端3：官方 jiakong mobi
 async function kwJiakong(rid, br) {
   const api = `https://mobi.kuwo.cn/mobi.s?f=web&rid=${encodeURIComponent(rid)}&br=${br}&source=jiakong&type=convert_url_with_sign&surl=1`
@@ -100,22 +114,71 @@ async function kwJiakong(rid, br) {
   return String(playUrl).replace(/\\u0026/g, '&')
 }
 
-async function resolveKw(id, quality) {
+// 后端4：haitangw 第三方兜底（实测无损档能返回真 FLAC）
+const KW_HW_LEVELS = {
+  '128k': ['standard'],
+  '320k': ['exhigh'],
+  flac: ['lossless'],
+  flac24bit: ['jymaster', 'hires', 'lossless'],
+}
+async function kwHaitangw(rid, quality) {
+  const levels = KW_HW_LEVELS[quality] || KW_HW_LEVELS['128k']
+  let lastError = '无可用直链'
+  for (const level of levels) {
+    try {
+      const d = await httpGet(
+        `https://musicapi.haitangw.net/music/kw.php?id=${encodeURIComponent(rid)}&type=json&level=${level}`,
+        { 'User-Agent': UA, Accept: 'application/json' },
+        6000,
+      )
+      const url = d?.data?.url || d?.data?.music_url
+      if (!d || Number(d.code) !== 200 || !url || url === 'None') {
+        lastError = d?.msg || d?.message || lastError
+        continue
+      }
+      // 无损档被静默降级成有损音频（M500/M800 等）则跳过
+      if ((quality === 'flac' || quality === 'flac24bit') && /\/(?:M500|M800|C2000|C4000|C6000|O6000)/i.test(url)) {
+        lastError = level + ' 仅返回有损音频'
+        continue
+      }
+      return url
+    } catch (e) {
+      lastError = e?.message || lastError
+    }
+  }
+  throw new Error('haitangw: ' + lastError)
+}
+
+async function resolveKw(id, quality, musicInfo) {
   const BR = { '128k': '128kmp3', '320k': '320kmp3', 'flac': 'flac', 'flac24bit': 'flac24bit' }
   const br = BR[quality] || '128kmp3'
   const rid = String(id).replace(/^MUSIC_/, '').trim()
+  const isLossless = quality === 'flac' || quality === 'flac24bit'
 
-  // 多后端兜底链：antiserver → 手机版 → jiakong
-  const backends = [kwAntiserver, kwMobile, kwJiakong]
+  // 常规音质优先手机版（能拿被锁新歌的真链接）；无损档优先第三方真 FLAC
+  const backends = isLossless
+    ? [
+        ['haitangw', () => kwHaitangw(rid, quality)],
+        ['nmobi', () => kwMobile(rid, br, musicInfo)],
+        ['antiserver', () => kwAntiserver(rid, br)],
+        ['jiakong', () => kwJiakong(rid, br)],
+      ]
+    : [
+        ['nmobi', () => kwMobile(rid, br, musicInfo)],
+        ['antiserver', () => kwAntiserver(rid, br)],
+        ['jiakong', () => kwJiakong(rid, br)],
+        ['haitangw', () => kwHaitangw(rid, quality)],
+      ]
+
   let lastError = '无可用直链'
-  for (const backend of backends) {
+  for (const [name, run] of backends) {
     try {
-      const url = await backend(rid, br)
-      // 试听片段识别：bitrate$1 是 60 秒试听，跳过换下个后端
-      if (isKwTrialUrl(url)) { lastError = `${backend.name}: 返回试听片段`; continue }
+      const url = await run()
+      // 试听片段/提示音识别：命中则跳过换下个后端
+      if (isKwTrialUrl(url)) { lastError = `${name}: 返回试听片段/提示音`; continue }
       return url
     } catch (e) {
-      lastError = `${backend.name}: ${e?.message || lastError}`
+      lastError = `${name}: ${e?.message || lastError}`
     }
   }
   throw new Error('酷我取链失败（可能该歌曲需会员或已下架）: ' + lastError)
@@ -301,7 +364,7 @@ on(EVENT_NAMES.request, ({ source, action, info }) => {
   }
   if (id == null || id === '') return Promise.reject(new Error(`缺少歌曲 ID（source=${source}）`))
 
-  return RESOLVERS[source](id, info.type)
+  return RESOLVERS[source](id, info.type, info.musicInfo)
 })
 
 // 初始化：告知主程序本脚本支持哪些源
