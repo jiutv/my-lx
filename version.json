@@ -1,5 +1,5 @@
 {
-  "version": "1.5.0",
-  "log": "新增第6个扩展源汽水音乐(qs)：官方seo_track(beta-luna.douyin.com/api.qishui.com)免登录明文AAC，覆盖128k/320k，加密CENC档自动跳过。至此六平台(酷我/网易云/QQ/酷狗/咪咕/汽水)全部接入。",
+  "version": "1.6.0",
+  "log": "改为单文件版：取链逻辑全部内置进 js，不再需要部署 Worker。导入即用。酷我免登录稳定；网易云/QQ在js头部填WY_COOKIE/TX_COOKIE；酷狗v5签名用Node crypto；咪咕PC接口免费曲；汽水官方seo_track 128k/320k。",
   "updateUrl": "https://github.com/jiutv/my-lx"
 }
