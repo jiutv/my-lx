@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
-  "log": "接入酷我取链(antiserver)：实测返回可播放直链，支持128k/320k/flac/flac24bit。其余平台因上游需会员/签名暂未硬编码，SOURCES 同步收敛为仅酷我。",
+  "version": "1.2.0",
+  "log": "接入网易云与QQ取链（借鉴拾光音源实测结论）：酷我免登录稳定；网易云走官方enhance/player/url、QQ走官方vkey，均需在Worker配置WY_COOKIE/TX_COOKIE按账号权限取链，无cookie时返回清晰提示。免登录外链已实测失效，不再硬编码。",
   "updateUrl": "https://github.com/jiutv/my-lx"
 }

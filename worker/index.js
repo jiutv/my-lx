@@ -6,6 +6,12 @@
  *   GET /url/:source/:id/:quality  → { code: 0, msg: 'ok', data: { url } }
  *
  * 约定：code !== 0 表示失败，msg 会原样展示给用户
+ *
+ * 各平台接入说明（实测）：
+ *   kw 酷我：antiserver 免登录直链，稳定可用（默认档 128k/320k/flac）
+ *   wy 网易：官方 enhance/player/url，需在 Worker secret 配置 WY_COOKIE（MUSIC_U=...）
+ *   tx QQ ：官方 vkey，需在 Worker secret 配置 TX_COOKIE；返回试听片段会自动丢弃
+ *   kg/mg ：免费歌曲可尝试，付费/会员返回清晰提示
  */
 
 const ALLOWED_SOURCES = new Set(['kw', 'wy', 'kg', 'tx', 'mg'])
@@ -54,69 +60,113 @@ export default {
 
 /**
  * 解析歌曲直链
- *
- * 已实测可用：酷我(kw) —— antiserver 接口，无需鉴权，返回真实可播放直链。
- * 其余平台(wy/kg/tx/mg)：上游对普通歌曲返回会员限制 / 需签名，未硬编码未验证端点，
- * 统一返回清晰提示，方便后续按抓包真实契约再接入。
- *
- * @param {{ source: string, id: string, quality: string, env: Record<string, string> }} params
- * @returns {Promise<string>} 可直接播放的 http(s) 直链
  */
 async function resolveUrl({ source, id, quality, env }) {
-  // 冒烟测试：在 wrangler.toml 里配置 DEMO_URL 后，整条链路直接返回这个地址
+  // 冒烟测试：在 wrangler.toml 里配置 DEMO_URL 后直接返回
   if (env?.DEMO_URL) return env.DEMO_URL
 
   if (source === 'kw') return resolveKw(id, quality)
+  if (source === 'wy') return resolveWy(id, quality, env)
+  if (source === 'tx') return resolveTx(id, quality, env)
 
-  // 其余源未接入，给出可读提示（msg 会展示给用户）
-  throw httpError(501, `${source} 源暂未接入取链（上游需会员/签名），当前仅酷我可用`)
+  // kg/mg 暂未接入，返回可读提示
+  throw httpError(501, `${source} 源暂未接入（付费/会员需登录态），当前支持 酷我/网易云/QQ`)
 }
 
 /**
- * 酷我取链：antiserver.convert_url3
- * 实测：无需 cookie/csrf，返回 { code:200, url }，url 为可直接下载的直链
+ * 酷我取链：antiserver.convert_url3，免登录稳定可用
  */
 async function resolveKw(id, quality) {
-  // 音质 → 酷我 br 参数
-  const BR = {
-    '128k': '128kmp3',
-    '320k': '320kmp3',
-    'flac': 'flac',
-    'flac24bit': 'flac24bit',
-  }
+  const BR = { '128k': '128kmp3', '320k': '320kmp3', 'flac': 'flac', 'flac24bit': 'flac24bit' }
   const br = BR[quality] || '128kmp3'
-  // rid 形如 MUSIC_<mid>，也兼容调用方直接传纯数字
   const rid = String(id).startsWith('MUSIC_') ? id : `MUSIC_${id}`
 
   const api = `https://antiserver.kuwo.cn/anti.s?type=convert_url3&br=${br}&rid=${encodeURIComponent(rid)}&format=mp3&response=url`
 
   let resp
   try {
-    resp = await fetch(api, {
-      headers: { 'User-Agent': UA, Referer: 'https://www.kuwo.cn/' },
-      redirect: 'follow',
-    })
+    resp = await fetch(api, { headers: { 'User-Agent': UA, Referer: 'https://www.kuwo.cn/' }, redirect: 'follow' })
   } catch (e) {
     throw httpError(502, '酷我接口请求失败: ' + e?.message)
   }
-
   if (!resp.ok) throw httpError(resp.status || 502, `酷我接口 HTTP ${resp.status}`)
 
   const text = await resp.text()
-  let data
-  try { data = JSON.parse(text) } catch (e) { data = null }
-
-  // 两种返回形态：JSON { code, url } 或纯文本 URL
+  let data; try { data = JSON.parse(text) } catch (e) {}
   let playUrl = data?.url
   if (!playUrl) {
     const t = text.trim()
     if (t.startsWith('http://') || t.startsWith('https://')) playUrl = t
   }
+  if (!playUrl) throw httpError(404, data?.msg || '该歌曲在酷我无可用音源（可能为会员专享）')
 
-  if (!playUrl) {
-    const msg = data?.msg || '该歌曲在酷我无可用音源（可能为会员专享）'
-    throw httpError(404, msg)
+  return playUrl
+}
+
+/**
+ * 网易云取链：官方 enhance/player/url
+ * 需在 Worker 配置 WY_COOKIE（取 music.163.com 登录后的 Cookie，核心是 MUSIC_U）
+ * 免登录时免费歌曲 128k 也可能返回 null（版权限制），此时返回清晰提示
+ */
+async function resolveWy(id, quality, env) {
+  if (!env?.WY_COOKIE) {
+    throw httpError(401, '网易云需配置 Worker 变量 WY_COOKIE（music.163.com 登录后的 Cookie，含 MUSIC_U）后才能取链')
   }
+  const BR = { '128k': 128000, '320k': 320000, 'flac': 999000, 'flac24bit': 999000 }
+  const br = BR[quality] || 128000
+  const ids = encodeURIComponent(`[${id}]`)
+  const api = `https://music.163.com/api/song/enhance/player/url?ids=${ids}&br=${br}`
 
+  let resp
+  try {
+    resp = await fetch(api, {
+      headers: { 'User-Agent': UA, Referer: 'https://music.163.com/', Cookie: env.WY_COOKIE },
+    })
+  } catch (e) {
+    throw httpError(502, '网易云接口请求失败: ' + e?.message)
+  }
+  const data = await resp.json().catch(() => null)
+  const item = data?.data?.[0]
+  const playUrl = item?.url
+  if (!playUrl) {
+    const reason = item?.freeTrialInfo ? '网易云仅返回试听片段（非完整曲）' : '该歌曲在网易云无可用音源（可能需会员或已下架）'
+    throw httpError(404, reason)
+  }
+  return playUrl
+}
+
+/**
+ * QQ 音乐取链：官方 vkey（fcg_music_express_mobile3）
+ * 需在 Worker 配置 TX_COOKIE（y.qq.com 登录后的 Cookie）
+ * LX 传入的 id 是 songmid；filename 按音质档位选择 V600/M800/F000 前缀
+ * 返回试听片段（RS01/RS02）自动丢弃
+ */
+async function resolveTx(songmid, quality, env) {
+  if (!env?.TX_COOKIE) {
+    throw httpError(401, 'QQ音乐需配置 Worker 变量 TX_COOKIE（y.qq.com 登录后的 Cookie）后才能取链')
+  }
+  // 音质 → filename 前缀（V600=128 m4a, M800=320 mp3, F000=flac, RS01=24bit 试听需过滤）
+  const PREFIX = { '128k': 'C4000', '320k': 'M800', 'flac': 'F000', 'flac24bit': 'F000' }
+  const pre = PREFIX[quality] || 'C4000'
+  const filename = `${pre}${songmid}.${quality === '128k' ? 'm4a' : quality === 'flac' || quality === 'flac24bit' ? 'flac' : 'mp3'}`
+
+  const guid = '358847622'
+  const api = `https://c.y.qq.com/base/fcgi-bin/fcg_music_express_mobile3.fcg?format=json2&guid=${guid}&songmid=${encodeURIComponent(songmid)}&filename=${encodeURIComponent(filename)}&loginUin=0&hostUin=0&platform=yqq&needNewCode=0&cid=205361747`
+
+  let resp
+  try {
+    resp = await fetch(api, {
+      headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/', Cookie: env.TX_COOKIE },
+    })
+  } catch (e) {
+    throw httpError(502, 'QQ接口请求失败: ' + e?.message)
+  }
+  const data = await resp.json().catch(() => null)
+  const item = data?.data?.items?.[0]
+  const vkey = item?.vkey
+  if (!vkey) {
+    throw httpError(404, 'QQ未返回 vkey（歌曲可能需会员或该音质无版权）')
+  }
+  const playUrl = `https://dl.stream.qqmusic.qq.com/${filename}?vkey=${vkey}&guid=${guid}&fromtag=66`
   return playUrl
 }

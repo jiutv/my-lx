@@ -6,3 +6,11 @@ compatibility_date = "2026-12-01"
 # 冒烟测试用：配置后 /url/... 会直接返回这个地址，方便先把「脚本 → Worker → 播放器」链路跑通
 # 正式上线前请删除
 # DEMO_URL = "https://example.com/demo.mp3"
+
+# 网易云取链：music.163.com 登录后复制浏览器 Cookie（核心是 MUSIC_U=...）
+# 配置后 wy 源按你的账号权限取链；不配置则 wy 返回「需配置 WY_COOKIE」
+# WY_COOKIE = "MUSIC_U=xxxxxxxx; __remember_me=true"
+
+# QQ 音乐取链：y.qq.com 登录后复制浏览器 Cookie
+# 配置后 tx 源按你的账号权限取链；不配置则 tx 返回「需配置 TX_COOKIE」
+# TX_COOKIE = "uin=oxxxxxxxx; qqmusic_key=xxxxxxxx"
