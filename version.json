@@ -1,0 +1,5 @@
+{
+  "version": "1.0.0",
+  "log": "首个版本：完成脚本 + Worker 骨架，待实现 resolveUrl",
+  "updateUrl": "https://github.com/jiutv/my-lx"
+}

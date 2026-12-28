@@ -1,0 +1,38 @@
+name: healthcheck
+
+on:
+  schedule:
+    - cron: '0 1 * * *' # 每天 09:00（北京时间）
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 源脚本语法检查
+        run: node --check source/my-source.js
+
+      - name: 校验 version.json
+        run: node -e "const v=require('./version.json'); if(!v.version){console.error('missing version'); process.exit(1)} console.log('version =', v.version)"
+
+      - name: 探测 Worker
+        env:
+          WORKER_URL: ${{ vars.WORKER_URL }}
+          PROBE_PATH: ${{ vars.PROBE_PATH }}
+        run: |
+          if [ -z "$WORKER_URL" ]; then
+            echo "未配置仓库变量 WORKER_URL，跳过探测"
+            exit 0
+          fi
+          curl -fsS --max-time 15 "$WORKER_URL/health"
+          echo
+          if [ -n "$PROBE_PATH" ]; then
+            curl -fsS --max-time 20 "$WORKER_URL$PROBE_PATH"
+            echo
+          fi
