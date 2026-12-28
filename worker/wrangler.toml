@@ -2,6 +2,9 @@ name = "my-lx"
 main = "index.js"
 compatibility_date = "2026-12-01"
 
+# 酷狗 v5 签名使用 node:crypto 计算 MD5，需开启 nodejs 兼容
+compatibility_flags = ["nodejs_compat"]
+
 [vars]
 # 冒烟测试用：配置后 /url/... 会直接返回这个地址，方便先把「脚本 → Worker → 播放器」链路跑通
 # 正式上线前请删除

@@ -1,7 +1,7 @@
 /**
  * @name 我的音乐源
  * @description 自建中转版 LX Music 自定义源
- * @version 1.2.0
+ * @version 1.3.0
  * @author jiutv
  * @homepage https://github.com/jiutv/my-lx
  */
@@ -13,11 +13,12 @@ const API_BASE = 'https://your-worker.workers.dev'
 const VERSION_URL = 'https://cdn.jsdelivr.net/gh/jiutv/my-lx@main/version.json'
 
 // 本脚本声明支持的源与音质，必须与 worker 端能力一致
-// kw 酷我：免登录稳定可用；wy/tx：需在 Worker 配置 WY_COOKIE / TX_COOKIE 后按账号权限取链
+// kw 酷我：免登录稳定；wy/tx：需 Worker 配置 WY_COOKIE/TX_COOKIE；kg 酷狗：v5签名免登录（免费曲）
 const SOURCES = {
   kw: { name: '酷我音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
   wy: { name: '网易云音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
   tx: { name: 'QQ音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
+  kg: { name: '酷狗音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
 }
 // ===================================================
 

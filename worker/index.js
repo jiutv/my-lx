@@ -17,6 +17,8 @@
 const ALLOWED_SOURCES = new Set(['kw', 'wy', 'kg', 'tx', 'mg'])
 const ALLOWED_QUALITY = new Set(['128k', '320k', 'flac', 'flac24bit'])
 
+import { createHash, randomBytes } from 'node:crypto'
+
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -68,9 +70,10 @@ async function resolveUrl({ source, id, quality, env }) {
   if (source === 'kw') return resolveKw(id, quality)
   if (source === 'wy') return resolveWy(id, quality, env)
   if (source === 'tx') return resolveTx(id, quality, env)
+  if (source === 'kg') return resolveKg(id, quality)
 
-  // kg/mg 暂未接入，返回可读提示
-  throw httpError(501, `${source} 源暂未接入（付费/会员需登录态），当前支持 酷我/网易云/QQ`)
+  // mg 暂未接入
+  throw httpError(501, `${source} 源暂未接入，当前支持 酷我/网易云/QQ/酷狗`)
 }
 
 /**
@@ -169,4 +172,91 @@ async function resolveTx(songmid, quality, env) {
   }
   const playUrl = `https://dl.stream.qqmusic.qq.com/${filename}?vkey=${vkey}&guid=${guid}&fromtag=66`
   return playUrl
+}
+
+/**
+ * 酷狗取链：v5 签名直连（gateway.kugou.com/v5/url）
+ * 免登录可取免费歌曲；付费/会员歌曲会返回 60 秒试听片段，自动丢弃并提示。
+ * MD5 走 node:crypto（需开启 nodejs_compat）。
+ */
+const KG_V5_SIGN_A = 'OIlwieks28dk2k092lksi2UIkp'
+const KG_V5_KEY_SEED = '57ae12eb6890223e355ccfcb74edf70d'
+
+const kgMd5 = (s) => createHash('md5').update(String(s)).digest('hex')
+const kgRandomGuid = () => randomBytes(16).toString('hex')
+const kgSortedParams = (obj, sep) => {
+  const keys = Object.keys(obj).sort()
+  return keys.map((k, i) => k + '=' + obj[k] + (i !== keys.length - 1 ? sep : '')).join('')
+}
+
+async function resolveKg(hash, quality) {
+  const normalizedHash = String(hash || '').toLowerCase()
+  if (!normalizedHash) throw httpError(400, '缺少酷狗歌曲 hash')
+
+  const qMap = { '128k': '128', '320k': '320', 'flac': 'flac', 'flac24bit': 'flac' }
+  const mid = kgRandomGuid()
+  const appid = '1005'
+  const userid = '0'
+  const key = kgMd5(normalizedHash + KG_V5_KEY_SEED + appid + mid + userid)
+
+  const params = {
+    quality: qMap[quality] || '128',
+    hash: normalizedHash,
+    mid,
+    appid,
+    userid,
+    key,
+    album_id: '0',
+    album_audio_id: '0',
+    clienttime: Math.floor(Date.now() / 1000),
+    token: '',
+    area_code: 1,
+    module: '',
+    ssa_flag: 'is_fromtrack',
+    clientver: '12029',
+    vipType: 6,
+    ptype: 0,
+    auth: '',
+    mtype: 0,
+    behavior: 'play',
+    pid: 2,
+    dfid: '-',
+    pidversion: 3001,
+    secret: kgRandomGuid(),
+  }
+  const signature = kgMd5(KG_V5_SIGN_A + kgSortedParams(params, '') + KG_V5_SIGN_A)
+  const api = 'https://gateway.kugou.com/v5/url?' + kgSortedParams(params, '&') + '&signature=' + signature
+
+  let resp
+  try {
+    resp = await fetch(api, {
+      headers: {
+        'User-Agent': 'Android800-AndroidPhone-12029-56-0-starlive-ctnet(13)',
+        'KG-THash': '595ff94',
+        'KG-FAKE': userid,
+        'KG-Rec': '1',
+        'KG-RC': '1',
+        'x-router': 'tracker.kugou.com',
+      },
+    })
+  } catch (e) {
+    throw httpError(502, '酷狗接口请求失败: ' + e?.message)
+  }
+  const body = await resp.json().catch(() => ({}))
+
+  // 试听片段识别：存在 hash_offset(end_ms) 即 60 秒试听，拒绝当正曲
+  if (body.hash_offset && body.hash_offset.end_ms) {
+    throw httpError(403, '酷狗仅返回试听片段（该歌曲可能需会员或已下架）')
+  }
+  // 付费阻断
+  if (Array.isArray(body.fail_process) && body.fail_process.length) {
+    throw httpError(403, '酷狗拒绝取链（该歌曲需会员购买）')
+  }
+
+  const playUrl = Array.isArray(body.url) ? body.url[0] : null
+  if (!playUrl || !/^https?:\/\//.test(playUrl)) {
+    throw httpError(404, '酷狗未返回可用直链（该歌曲可能需会员或已下架）')
+  }
+  // 统一转 https，避免播放器混合内容拦截
+  return playUrl.replace(/^http:\/\//, 'https://')
 }

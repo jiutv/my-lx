@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
-  "log": "接入网易云与QQ取链（借鉴拾光音源实测结论）：酷我免登录稳定；网易云走官方enhance/player/url、QQ走官方vkey，均需在Worker配置WY_COOKIE/TX_COOKIE按账号权限取链，无cookie时返回清晰提示。免登录外链已实测失效，不再硬编码。",
+  "version": "1.3.0",
+  "log": "接入酷狗(kg)：v5签名直连(gateway.kugou.com)，免登录可取免费曲，付费/会员及60秒试听片段自动识别并拒绝。开启nodejs_compat用node:crypto算MD5。现支持酷我/网易云/QQ/酷狗四平台。",
   "updateUrl": "https://github.com/jiutv/my-lx"
 }
