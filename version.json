@@ -1,5 +1,5 @@
 {
-  "version": "1.3.0",
-  "log": "接入酷狗(kg)：v5签名直连(gateway.kugou.com)，免登录可取免费曲，付费/会员及60秒试听片段自动识别并拒绝。开启nodejs_compat用node:crypto算MD5。现支持酷我/网易云/QQ/酷狗四平台。",
+  "version": "1.4.0",
+  "log": "接入咪咕(mg)：官方PC接口(strategy/pc/listen)，免费曲免登录返回完整直链，付费/会员60秒试听片段自动识别并拒绝；支持音质目录转换(128/320/flac/母带)。至此五平台(酷我/网易云/QQ/酷狗/咪咕)全部补齐。",
   "updateUrl": "https://github.com/jiutv/my-lx"
 }

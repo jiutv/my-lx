@@ -1,7 +1,7 @@
 /**
  * @name 我的音乐源
  * @description 自建中转版 LX Music 自定义源
- * @version 1.3.0
+ * @version 1.4.0
  * @author jiutv
  * @homepage https://github.com/jiutv/my-lx
  */
@@ -13,12 +13,13 @@ const API_BASE = 'https://your-worker.workers.dev'
 const VERSION_URL = 'https://cdn.jsdelivr.net/gh/jiutv/my-lx@main/version.json'
 
 // 本脚本声明支持的源与音质，必须与 worker 端能力一致
-// kw 酷我：免登录稳定；wy/tx：需 Worker 配置 WY_COOKIE/TX_COOKIE；kg 酷狗：v5签名免登录（免费曲）
+// kw酷我免登录稳定；kg酷狗v5签名免登录(免费曲)；mg咪咕PC接口免登录(免费曲)；wy/tx需Worker配置cookie
 const SOURCES = {
   kw: { name: '酷我音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
   wy: { name: '网易云音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
   tx: { name: 'QQ音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
   kg: { name: '酷狗音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
+  mg: { name: '咪咕音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
 }
 // ===================================================
 
@@ -31,6 +32,7 @@ const HEADERS = {
 }
 
 // 各平台 musicInfo → 接口需要的歌曲 ID
+// 咪咕取链需要 contentId + copyrightId，LX 里 contentId 在 songmid、copyrightId 在 copyrightId 字段
 const getSongId = (source, musicInfo) => {
   switch (source) {
     case 'kw':
@@ -40,7 +42,7 @@ const getSongId = (source, musicInfo) => {
     case 'kg':
       return musicInfo.hash
     case 'mg':
-      return musicInfo.copyrightId
+      return `${musicInfo.songmid || ''}:${musicInfo.copyrightId || ''}`
     default:
       throw new Error('不支持的源: ' + source)
   }

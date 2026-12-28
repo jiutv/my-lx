@@ -71,9 +71,9 @@ async function resolveUrl({ source, id, quality, env }) {
   if (source === 'wy') return resolveWy(id, quality, env)
   if (source === 'tx') return resolveTx(id, quality, env)
   if (source === 'kg') return resolveKg(id, quality)
+  if (source === 'mg') return resolveMg(id, quality)
 
-  // mg 暂未接入
-  throw httpError(501, `${source} 源暂未接入，当前支持 酷我/网易云/QQ/酷狗`)
+  throw httpError(501, `${source} 源暂未接入，当前支持 酷我/网易云/QQ/酷狗/咪咕`)
 }
 
 /**
@@ -258,5 +258,76 @@ async function resolveKg(hash, quality) {
     throw httpError(404, '酷狗未返回可用直链（该歌曲可能需会员或已下架）')
   }
   // 统一转 https，避免播放器混合内容拦截
+  return playUrl.replace(/^http:\/\//, 'https://')
+}
+
+/**
+ * 咪咕取链：官方 PC 接口（app.c.vip.migu.cn strategy/pc/listen）
+ * 免费歌曲返回完整直链；付费/会员曲返回 60 秒试听片段，自动识别并拒绝。
+ * ID 格式：contentId:copyrightId（由源脚本拼接），也兼容纯 copyrightId。
+ */
+
+// 音质 → 咪咕 toneFlag / 音质目录转换
+const MG_TONE_FLAG = { '128k': 'PQ', '320k': 'HQ', 'flac': 'SQ', 'flac24bit': 'ZQ24' }
+const MG_PATH = {
+  LQ: '全曲试听/Mp3_64_22_16',
+  PQ: '标清高清/MP3_128_16_Stero',
+  HQ: '标清高清/MP3_320_16_Stero',
+  SQ: '歌曲下载/flac',
+  ZQ24: '歌曲下载/flac_24bit',
+}
+const MG_EXT = { LQ: '.mp3', PQ: '.mp3', HQ: '.mp3', SQ: '.flac', ZQ24: '.flac' }
+
+// 把咪咕返回的默认(128k)直链按目标音质目录/后缀转换
+function convertMiguUrl(url, toneFlag) {
+  const clean = String(url || '').split('?')[0]
+  const from = Object.keys(MG_PATH).find((k) => clean.includes(MG_PATH[k]))
+  if (!from) return url // 无法识别目录时原样返回
+  let converted = clean.replace(MG_PATH[from], MG_PATH[toneFlag])
+  if (MG_EXT[from] && converted.toLowerCase().endsWith(MG_EXT[from].toLowerCase())) {
+    converted = converted.slice(0, -MG_EXT[from].length) + MG_EXT[toneFlag]
+  }
+  // 保留原查询串（签名/时间戳）
+  const q = String(url).includes('?') ? '?' + String(url).split('?')[1] : ''
+  return converted + q
+}
+
+async function resolveMg(id, quality) {
+  // 解析 contentId:copyrightId
+  let contentId = ''
+  let copyrightId = ''
+  if (id.includes(':')) {
+    [contentId, copyrightId] = id.split(':')
+  } else {
+    copyrightId = id
+  }
+  if (!copyrightId) throw httpError(400, '缺少咪咕歌曲 copyrightId')
+
+  const toneFlag = MG_TONE_FLAG[quality] || 'PQ'
+  // 先按目标 toneFlag 请求；若接口不支持高音质，会回落默认 128k 再做目录转换
+  const api = `https://app.c.vip.migu.cn/MIGUM3.0/strategy/pc/listen/v1.0?contentId=${encodeURIComponent(contentId)}&copyrightId=${encodeURIComponent(copyrightId)}&resourceType=2&toneFlag=PQ`
+
+  let resp
+  try {
+    resp = await fetch(api, {
+      headers: { Channel: '014X031', 'User-Agent': UA, Accept: 'application/json' },
+    })
+  } catch (e) {
+    throw httpError(502, '咪咕接口请求失败: ' + e?.message)
+  }
+  const body = await resp.json().catch(() => null)
+  if (String(body?.code) !== '000000') {
+    throw httpError(404, `咪咕未返回直链（code=${body?.code || '未知'}，歌曲可能需会员或已下架）`)
+  }
+  // 试听片段识别：auditionsLength 存在即试听
+  if (body?.data?.auditionsLength) {
+    throw httpError(403, '咪咕仅返回试听片段（该歌曲可能需会员或已下架）')
+  }
+  let playUrl = body?.data?.url
+  if (!playUrl || !/^https?:\/\//.test(playUrl)) {
+    throw httpError(404, '咪咕未返回可用直链（该歌曲可能需会员或已下架）')
+  }
+  // 音质目录转换到目标档
+  playUrl = convertMiguUrl(playUrl, toneFlag)
   return playUrl.replace(/^http:\/\//, 'https://')
 }
