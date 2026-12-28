@@ -1,5 +1,5 @@
 {
-  "version": "1.6.0",
-  "log": "改为单文件版：取链逻辑全部内置进 js，不再需要部署 Worker。导入即用。酷我免登录稳定；网易云/QQ在js头部填WY_COOKIE/TX_COOKIE；酷狗v5签名用Node crypto；咪咕PC接口免费曲；汽水官方seo_track 128k/320k。",
+  "version": "1.7.0",
+  "log": "酷我多后端兜底：antiserver → 手机版nmobi(kwplayerhd) → 官方jiakong。新歌被antiserver锁成提示音时自动切手机版拿真链接；试听片段(bitrate$1)自动跳过。解决新歌播成'仅在手机版可播'提示音的问题。",
   "updateUrl": "https://github.com/jiutv/my-lx"
 }

@@ -1,7 +1,7 @@
 /**
  * @name 我的音乐源
- * @description 单文件版：直接取链，无需 Worker 部署
- * @version 1.6.0
+ * @description 单文件版：直接取链，无需 Worker 部署；酷我多后端兜底(antiserver→手机版→jiakong)，新歌不再播提示音
+ * @version 1.7.0
  * @author jiutv
  * @homepage https://github.com/jiutv/my-lx
  */
@@ -66,19 +66,59 @@ const httpGet = (url, headers) => new Promise((resolve, reject) => {
 const toHttps = (u) => String(u || '').replace(/^http:\/\//, 'https://')
 
 // ======================= 酷我 kw =======================
-async function resolveKw(id, quality) {
-  const BR = { '128k': '128kmp3', '320k': '320kmp3', 'flac': 'flac', 'flac24bit': 'flac24bit' }
-  const br = BR[quality] || '128kmp3'
-  const rid = String(id).startsWith('MUSIC_') ? id : `MUSIC_${id}`
-  const api = `https://antiserver.kuwo.cn/anti.s?type=convert_url3&br=${br}&rid=${encodeURIComponent(rid)}&format=mp3&response=url`
+// 试听片段识别：URL 含 bitrate$1（1=试听片段）时丢弃
+const isKwTrialUrl = (url) => /bitrate\$1[^0-9]/.test(String(url)) || /bitrate\$1$/.test(String(url))
+
+// 后端1：antiserver（免登录免费通道，但新歌常返回"手机版可播"提示音）
+async function kwAntiserver(rid, br) {
+  const api = `https://antiserver.kuwo.cn/anti.s?type=convert_url3&br=${br}&rid=${encodeURIComponent('MUSIC_' + rid)}&format=mp3&response=url`
   const data = await httpGet(api, { 'User-Agent': UA, Referer: 'https://www.kuwo.cn/' })
   let playUrl = data?.url
   if (!playUrl) {
     const t = (typeof data === 'string') ? data.trim() : ''
     if (t.startsWith('http')) playUrl = t
   }
-  if (!playUrl) throw new Error(data?.msg || '该歌曲在酷我无可用音源（可能为会员专享）')
+  if (!playUrl) throw new Error(data?.msg || 'antiserver 无数据')
   return playUrl
+}
+
+// 后端2：手机版 nmobi（kwplayerhd）——新歌真链接来源，提示音里说的"手机版可播"就是它
+async function kwMobile(rid, br) {
+  const api = `https://nmobi.kuwo.cn/mobi.s?f=web&user=0&source=kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk&type=convert_url_with_sign&rid=${encodeURIComponent(rid)}&br=${br}`
+  const d = await httpGet(api, { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' })
+  const playUrl = d?.data?.url || d?.data?.surl
+  if (!playUrl) throw new Error('手机版无数据')
+  return String(playUrl).replace(/\\u0026/g, '&')
+}
+
+// 后端3：官方 jiakong mobi
+async function kwJiakong(rid, br) {
+  const api = `https://mobi.kuwo.cn/mobi.s?f=web&rid=${encodeURIComponent(rid)}&br=${br}&source=jiakong&type=convert_url_with_sign&surl=1`
+  const d = await httpGet(api, { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' })
+  const playUrl = d?.data?.surl || d?.data?.url
+  if (!playUrl) throw new Error('jiakong 无数据')
+  return String(playUrl).replace(/\\u0026/g, '&')
+}
+
+async function resolveKw(id, quality) {
+  const BR = { '128k': '128kmp3', '320k': '320kmp3', 'flac': 'flac', 'flac24bit': 'flac24bit' }
+  const br = BR[quality] || '128kmp3'
+  const rid = String(id).replace(/^MUSIC_/, '').trim()
+
+  // 多后端兜底链：antiserver → 手机版 → jiakong
+  const backends = [kwAntiserver, kwMobile, kwJiakong]
+  let lastError = '无可用直链'
+  for (const backend of backends) {
+    try {
+      const url = await backend(rid, br)
+      // 试听片段识别：bitrate$1 是 60 秒试听，跳过换下个后端
+      if (isKwTrialUrl(url)) { lastError = `${backend.name}: 返回试听片段`; continue }
+      return url
+    } catch (e) {
+      lastError = `${backend.name}: ${e?.message || lastError}`
+    }
+  }
+  throw new Error('酷我取链失败（可能该歌曲需会员或已下架）: ' + lastError)
 }
 
 // ======================= 网易云 wy =======================
