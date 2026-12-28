@@ -1,7 +1,7 @@
 /**
  * @name 我的音乐源
  * @description 自建中转版 LX Music 自定义源
- * @version 1.4.0
+ * @version 1.5.0
  * @author jiutv
  * @homepage https://github.com/jiutv/my-lx
  */
@@ -13,13 +13,14 @@ const API_BASE = 'https://your-worker.workers.dev'
 const VERSION_URL = 'https://cdn.jsdelivr.net/gh/jiutv/my-lx@main/version.json'
 
 // 本脚本声明支持的源与音质，必须与 worker 端能力一致
-// kw酷我免登录稳定；kg酷狗v5签名免登录(免费曲)；mg咪咕PC接口免登录(免费曲)；wy/tx需Worker配置cookie
+// kw酷我免登录稳定；kg酷狗v5签名(免费曲)；mg咪咕PC接口(免费曲)；qs汽水官方seo_track(128k/320k明文AAC)；wy/tx需Worker配置cookie
 const SOURCES = {
   kw: { name: '酷我音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
   wy: { name: '网易云音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
   tx: { name: 'QQ音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
   kg: { name: '酷狗音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
   mg: { name: '咪咕音乐', qualitys: ['128k', '320k', 'flac', 'flac24bit'] },
+  qs: { name: '汽水音乐', qualitys: ['128k', '320k'] },
 }
 // ===================================================
 
@@ -33,11 +34,13 @@ const HEADERS = {
 
 // 各平台 musicInfo → 接口需要的歌曲 ID
 // 咪咕取链需要 contentId + copyrightId，LX 里 contentId 在 songmid、copyrightId 在 copyrightId 字段
+// 汽水取链用 songmid（带或不带 qs_ 前缀，即抖音 track_id）
 const getSongId = (source, musicInfo) => {
   switch (source) {
     case 'kw':
     case 'wy':
     case 'tx':
+    case 'qs':
       return musicInfo.songmid
     case 'kg':
       return musicInfo.hash

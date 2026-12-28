@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
-  "log": "接入咪咕(mg)：官方PC接口(strategy/pc/listen)，免费曲免登录返回完整直链，付费/会员60秒试听片段自动识别并拒绝；支持音质目录转换(128/320/flac/母带)。至此五平台(酷我/网易云/QQ/酷狗/咪咕)全部补齐。",
+  "version": "1.5.0",
+  "log": "新增第6个扩展源汽水音乐(qs)：官方seo_track(beta-luna.douyin.com/api.qishui.com)免登录明文AAC，覆盖128k/320k，加密CENC档自动跳过。至此六平台(酷我/网易云/QQ/酷狗/咪咕/汽水)全部接入。",
   "updateUrl": "https://github.com/jiutv/my-lx"
 }

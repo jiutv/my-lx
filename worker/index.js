@@ -14,7 +14,7 @@
  *   kg/mg ：免费歌曲可尝试，付费/会员返回清晰提示
  */
 
-const ALLOWED_SOURCES = new Set(['kw', 'wy', 'kg', 'tx', 'mg'])
+const ALLOWED_SOURCES = new Set(['kw', 'wy', 'kg', 'tx', 'mg', 'qs'])
 const ALLOWED_QUALITY = new Set(['128k', '320k', 'flac', 'flac24bit'])
 
 import { createHash, randomBytes } from 'node:crypto'
@@ -72,8 +72,9 @@ async function resolveUrl({ source, id, quality, env }) {
   if (source === 'tx') return resolveTx(id, quality, env)
   if (source === 'kg') return resolveKg(id, quality)
   if (source === 'mg') return resolveMg(id, quality)
+  if (source === 'qs') return resolveQs(id, quality)
 
-  throw httpError(501, `${source} 源暂未接入，当前支持 酷我/网易云/QQ/酷狗/咪咕`)
+  throw httpError(501, `${source} 源暂未接入，当前支持 酷我/网易云/QQ/酷狗/咪咕/汽水`)
 }
 
 /**
@@ -330,4 +331,64 @@ async function resolveMg(id, quality) {
   // 音质目录转换到目标档
   playUrl = convertMiguUrl(playUrl, toneFlag)
   return playUrl.replace(/^http:\/\//, 'https://')
+}
+
+/**
+ * 汽水音乐取链：官方 seo_track（beta-luna.douyin.com / api.qishui.com）
+ * 免登录提供明文 AAC，覆盖 128k/320k；加密 CENC 档自动跳过。
+ * ID：LX 传入的 songmid（可能带 qs_ 前缀），即抖音 track_id。
+ */
+const QS_DETAIL_HOSTS = [
+  'https://beta-luna.douyin.com/luna/h5/seo_track',
+  'https://api.qishui.com/luna/h5/seo_track',
+]
+const QS_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'
+
+async function resolveQs(songmid, quality) {
+  // 汽水官方只覆盖 128k(higher) / 320k(highest)
+  if (quality !== '128k' && quality !== '320k') {
+    throw httpError(400, `汽水仅支持 128k/320k 明文档（当前请求 ${quality}）`)
+  }
+  const trackId = String(songmid || '').replace(/^qs_/, '').trim()
+  if (!trackId) throw httpError(400, '缺少汽水 track_id')
+
+  const want = quality === '128k' ? 'higher' : 'highest'
+  let lastError = '无可用直链'
+
+  for (const host of QS_DETAIL_HOSTS) {
+    let resp
+    try {
+      resp = await fetch(`${host}?track_id=${encodeURIComponent(trackId)}`, {
+        headers: { 'User-Agent': QS_UA, Accept: 'application/json', Referer: 'https://music.douyin.com/' },
+      })
+    } catch (e) {
+      lastError = e?.message || lastError
+      continue
+    }
+    const d = await resp.json().catch(() => null)
+
+    // 接口返回业务错误（如 SEO页面歌曲未知）
+    if (d?.status_code) {
+      lastError = d?.status_info?.status_msg || `汽水接口错误 ${d.status_code}`
+      continue
+    }
+
+    let videoModel = d?.track_player?.video_model
+    if (typeof videoModel === 'string') {
+      try { videoModel = JSON.parse(videoModel) } catch (e) { videoModel = null }
+    }
+    const list = (videoModel && videoModel.video_list) || []
+    // 只取明文未加密档
+    const usable = list.filter((v) => v && (v.main_url || v.backup_url) && (!v.encryption_method || v.encryption_method === 'none'))
+    if (!usable.length) {
+      lastError = '该曲目无明文播放档（可能为加密CENC或需会员）'
+      continue
+    }
+    const picked = usable.find((v) => v.video_meta?.quality === want) || usable[usable.length - 1]
+    const url = picked && (picked.main_url || picked.backup_url)
+    if (url) return String(url).replace(/\\u0026/g, '&')
+    lastError = '播放地址为空'
+  }
+
+  throw httpError(404, '汽水官方取链失败: ' + lastError)
 }
